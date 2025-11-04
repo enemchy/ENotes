@@ -1,0 +1,15 @@
+{
+  "name": "enotes",
+  "version": "1.0.0",
+  "description": "Electron Notes Application",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron ."
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "devDependencies": {
+    "electron": "^28.0.0"
+  }
+}

@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Note</title>
+  <link rel="stylesheet" href="note-window.css">
+</head>
+<body>
+  <div class="title-bar">
+    <div class="title-bar-drag"></div>
+  </div>
+  <div class="note-window-container">
+    <div class="note-header">
+      <input type="text" id="note-title-input" class="note-title-input" placeholder="New Note">
+      <div id="note-updated-relative" class="note-updated-relative"></div>
+    </div>
+    <div class="note-editor-container">
+      <textarea id="note-content" class="note-editor" placeholder="Начните вводить текст..."></textarea>
+    </div>
+  </div>
+  
+  <!-- Модальное окно для создания напоминания -->
+  <div id="reminder-modal" class="modal" style="display: none;">
+    <div class="modal-content">
+      <h3>Создать напоминание</h3>
+      <div class="modal-form">
+        <label>
+          Когда:
+          <select id="reminder-preset" class="form-input">
+            <option value="tomorrow">Завтра</option>
+            <option value="day-after-tomorrow">Послезавтра</option>
+            <option value="next-monday">В следующий понедельник</option>
+            <option value="next-week">Через неделю</option>
+            <option value="custom-days">Через X дней</option>
+            <option value="custom">Кастомная дата/время</option>
+          </select>
+        </label>
+        <label id="reminder-days-label" style="display: none;">
+          Количество дней:
+          <input type="number" id="reminder-days" class="form-input" min="1" value="1">
+        </label>
+        <label id="reminder-date-label" style="display: none;">
+          Дата:
+          <input type="date" id="reminder-date" class="form-input">
+        </label>
+        <label id="reminder-time-label" style="display: none;">
+          Время:
+          <input type="time" id="reminder-time" class="form-input">
+        </label>
+      </div>
+      <div class="modal-actions">
+        <button id="reminder-save-btn" class="btn btn-primary">Сохранить</button>
+        <button id="reminder-cancel-btn" class="btn btn-secondary">Отмена</button>
+        <button id="reminder-delete-btn" class="btn btn-danger" style="display: none;">Удалить</button>
+      </div>
+    </div>
+  </div>
+  
+  <script src="note-window.js"></script>
+</body>
+</html>
+
