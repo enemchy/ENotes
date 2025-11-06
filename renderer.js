@@ -113,6 +113,11 @@ function saveSelection() {
 function restoreSelection() {
   if (!savedSelection) return;
   
+  // Сохраняем информацию о том, где был фокус
+  const wasFocusOnNotesList = document.activeElement === notesList || 
+                               document.activeElement === searchInput ||
+                               notesList.contains(document.activeElement);
+  
   const selection = window.getSelection();
   
   // Пытаемся восстановить исходный Range
@@ -125,6 +130,10 @@ function restoreSelection() {
       selection.removeAllRanges();
       selection.addRange(range);
       savedSelection = null;
+      // Если фокус был на списке заметок, не переключаем его на редактор
+      if (wasFocusOnNotesList) {
+        notesList.focus();
+      }
       return;
     }
   } catch (e) {
@@ -152,6 +161,10 @@ function restoreSelection() {
           selection.removeAllRanges();
           selection.addRange(range);
           savedSelection = null;
+          // Если фокус был на списке заметок, не переключаем его на редактор
+          if (wasFocusOnNotesList) {
+            notesList.focus();
+          }
           return;
         }
       }
@@ -573,6 +586,15 @@ function createNoteItem(note, allNotes) {
       return;
     }
     selectNote(note.id);
+    // Сохраняем фокус на списке заметок при клике
+    // Фокус переключается на редактор только при явном действии (Tab, Option+Tab)
+    if (document.activeElement === notesList || document.activeElement === searchInput || 
+        notesList.contains(document.activeElement)) {
+      // Если фокус был на списке заметок, оставляем его там
+      setTimeout(() => {
+        notesList.focus();
+      }, 0);
+    }
   });
   
   item.querySelector('.note-item-collapse')?.addEventListener('click', (e) => {
@@ -790,6 +812,11 @@ function selectNote(noteId) {
 function renderNoteContent() {
   const note = notes.find(n => n.id === selectedNoteId);
   
+  // Сохраняем информацию о том, где был фокус перед обновлением
+  const wasFocusOnNotesList = document.activeElement === notesList || 
+                               document.activeElement === searchInput ||
+                               notesList.contains(document.activeElement);
+  
   // Проверяем, есть ли активные заметки (не в корзине)
   const activeNotes = notes.filter(n => !n.deletedAt);
   const hasNotes = activeNotes.length > 0;
@@ -816,6 +843,10 @@ function renderNoteContent() {
     setTimeout(() => {
       restoreSelection();
       updateReminderIndicators();
+      // Если фокус был на списке заметок, возвращаем его туда
+      if (wasFocusOnNotesList) {
+        notesList.focus();
+      }
     }, 0);
   } else if (selectedNoteId && note && note.deletedAt) {
     // Выбрана заметка из корзины - показываем содержимое
@@ -827,6 +858,10 @@ function renderNoteContent() {
     setTimeout(() => {
       restoreSelection();
       clearReminderIndicators();
+      // Если фокус был на списке заметок, возвращаем его туда
+      if (wasFocusOnNotesList) {
+        notesList.focus();
+      }
     }, 0);
   } else {
     // Нет выбранной заметки - показываем пустое состояние
@@ -929,6 +964,16 @@ noteTitleDisplay.addEventListener('keydown', (e) => {
     e.preventDefault();
     // Перемещаем фокус в текст заметки
     noteContent.focus();
+  } else if (e.key === 'Tab' && e.altKey && !e.shiftKey && !e.metaKey && !e.ctrlKey) {
+    // Option + Tab: переключение между заголовком и списком заметок
+    e.preventDefault();
+    if (selectedNoteId) {
+      notesList.focus();
+      const selectedItem = notesList.querySelector(`[data-note-id="${selectedNoteId}"]`);
+      if (selectedItem) {
+        selectedItem.scrollIntoView({ block: 'nearest' });
+      }
+    }
   }
 });
 
@@ -1227,9 +1272,20 @@ notesList.addEventListener('keydown', (e) => {
       }
       break;
     case 'Tab':
-      e.preventDefault();
-      noteContent.focus();
-      // Tab в списке заметок переключает на редактор
+      if (e.altKey) {
+        // Option + Tab: переключение между списком заметок и редактором
+        e.preventDefault();
+        if (selectedId) {
+          // Если есть выбранная заметка, переключаем на редактор
+          noteContent.focus();
+        }
+      } else {
+        // Обычный Tab - переключаем на редактор только если пользователь явно нажал Tab
+        e.preventDefault();
+        if (selectedId) {
+          noteContent.focus();
+        }
+      }
       break;
     case 'Backspace':
       if (e.metaKey || e.ctrlKey) {
@@ -1280,6 +1336,21 @@ noteContent.addEventListener('keydown', (e) => {
   if ((e.metaKey || e.ctrlKey) && e.key === 's' && !e.shiftKey && !e.altKey) {
     e.preventDefault();
     formatText('strikeThrough');
+    return;
+  }
+  
+  if (e.key === 'Tab' && e.altKey && !e.shiftKey && !e.metaKey && !e.ctrlKey) {
+    // Option + Tab: переключение между редактором и списком заметок
+    e.preventDefault();
+    if (selectedNoteId) {
+      // Переключаем фокус на список заметок
+      notesList.focus();
+      // Убеждаемся, что выбранная заметка видна
+      const selectedItem = notesList.querySelector(`[data-note-id="${selectedNoteId}"]`);
+      if (selectedItem) {
+        selectedItem.scrollIntoView({ block: 'nearest' });
+      }
+    }
     return;
   }
   
@@ -1939,12 +2010,30 @@ function navigateNotes(direction) {
   const items = Array.from(notesList.querySelectorAll('.note-item'));
   const currentIndex = items.findIndex(item => item.classList.contains('selected'));
   if (currentIndex === -1 && items.length > 0) {
-    items[0].click();
+    // Выбираем первую заметку без переключения фокуса
+    const firstItem = items[0];
+    const noteId = firstItem.dataset.noteId;
+    if (noteId) {
+      selectNote(noteId);
+      // Сохраняем фокус на списке заметок
+      notesList.focus();
+      // Прокручиваем выбранную заметку в видимую область
+      firstItem.scrollIntoView({ block: 'nearest' });
+    }
     return;
   }
   const newIndex = currentIndex + direction;
   if (newIndex >= 0 && newIndex < items.length) {
-    items[newIndex].click();
+    // Выбираем заметку без переключения фокуса
+    const targetItem = items[newIndex];
+    const noteId = targetItem.dataset.noteId;
+    if (noteId) {
+      selectNote(noteId);
+      // Сохраняем фокус на списке заметок
+      notesList.focus();
+      // Прокручиваем выбранную заметку в видимую область
+      targetItem.scrollIntoView({ block: 'nearest' });
+    }
   }
 }
 
