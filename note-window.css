@@ -67,6 +67,50 @@ body {
   white-space: nowrap;
 }
 
+.format-toolbar {
+  padding: 8px 24px;
+  border-bottom: 1px solid #e0e0e0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: #fafafa;
+}
+
+.format-btn {
+  padding: 6px 12px;
+  border: 1px solid #ddd;
+  background: white;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 14px;
+  transition: all 0.2s;
+}
+
+.format-btn:hover {
+  background: #f0f0f0;
+  border-color: #bbb;
+}
+
+.format-btn.active {
+  background: #007AFF;
+  color: white;
+  border-color: #007AFF;
+}
+
+.format-select {
+  padding: 6px 8px;
+  border: 1px solid #ddd;
+  background: white;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 14px;
+  outline: none;
+}
+
+.format-select:focus {
+  border-color: #007AFF;
+}
+
 .note-editor {
   flex: 1;
   padding: 24px;
@@ -75,12 +119,22 @@ body {
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
   font-size: 15px;
   line-height: 1.6;
-  resize: none;
   background: #ffffff;
+  width: 100%;
+  min-height: 0;
+  box-sizing: border-box;
+  overflow-y: auto;
+  overflow-x: hidden;
 }
 
 .note-editor:focus {
   outline: none;
+}
+
+.note-editor:empty:before {
+  content: attr(placeholder);
+  color: #999;
+  pointer-events: none;
 }
 
 .note-editor-container {
@@ -88,7 +142,8 @@ body {
   flex: 1;
   display: flex;
   flex-direction: column;
-  overflow: visible;
+  overflow: hidden;
+  min-height: 0;
 }
 
 /* Modal для напоминаний */

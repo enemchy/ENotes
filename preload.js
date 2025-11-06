@@ -13,9 +13,15 @@ contextBridge.exposeInMainWorld('electronAPI', {
   saveWindowPosition: (noteId, bounds) => ipcRenderer.invoke('save-window-position', noteId, bounds),
   getWindowBounds: () => ipcRenderer.invoke('get-window-bounds'),
   
+  // Перезагрузка заметок
+  reloadNotes: () => ipcRenderer.invoke('reload-notes'),
+  
   // События
   onNoteUpdated: (callback) => {
     ipcRenderer.on('note-updated', (event, ...args) => callback(...args));
+  },
+  onNotesReloaded: (callback) => {
+    ipcRenderer.on('notes-reloaded', (event, ...args) => callback(...args));
   },
   onNoteWindowClosed: (callback) => {
     ipcRenderer.on('note-window-closed', (event, ...args) => callback(...args));
@@ -34,6 +40,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
   getNoteId: () => window.noteId || null,
   
   // Управление напоминаниями
-  scheduleReminder: (noteId, reminders) => ipcRenderer.invoke('schedule-reminder', noteId, reminders)
+  scheduleReminder: (noteId, reminders) => ipcRenderer.invoke('schedule-reminder', noteId, reminders),
+  
+  // События из меню
+  onMenuNewNote: (callback) => {
+    ipcRenderer.on('menu-new-note', (event) => callback());
+  }
 });
 

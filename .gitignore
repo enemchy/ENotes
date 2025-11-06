@@ -4,3 +4,7 @@ node_modules/
 notes.json
 windows.json
 
+# Build outputs
+dist/
+build/
+

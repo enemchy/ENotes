@@ -1,6 +1,7 @@
-const { app, BrowserWindow, ipcMain, Notification } = require('electron');
+const { app, BrowserWindow, ipcMain, Notification, Menu, dialog } = require('electron');
 const path = require('path');
 const fs = require('fs').promises;
+const fsSync = require('fs');
 
 const DATA_FILE = path.join(app.getPath('userData'), 'notes.json');
 const WINDOWS_FILE = path.join(app.getPath('userData'), 'windows.json');
@@ -8,6 +9,7 @@ const WINDOWS_FILE = path.join(app.getPath('userData'), 'windows.json');
 let mainWindow = null;
 const noteWindows = new Map(); // Map<noteId, BrowserWindow>
 const scheduledReminders = new Map(); // Map<reminderId, timeout>
+let lastModified = null; // Для отслеживания изменений файла
 
 // Создание главного окна
 async function createMainWindow() {
@@ -123,6 +125,13 @@ async function loadNotes() {
 // Сохранение данных заметок
 async function saveNotes(data) {
   await fs.writeFile(DATA_FILE, JSON.stringify(data, null, 2), 'utf-8');
+  // Обновляем время последней модификации для отслеживания
+  try {
+    const stats = await fs.stat(DATA_FILE);
+    lastModified = stats.mtimeMs;
+  } catch (error) {
+    // Игнорируем ошибку
+  }
 }
 
 // Загрузка сохраненных окон
@@ -244,6 +253,25 @@ ipcMain.handle('get-window-bounds', (event) => {
 });
 
 // Планирование напоминаний
+// IPC обработчик для принудительной перезагрузки заметок
+ipcMain.handle('reload-notes', async () => {
+  const data = await loadNotes();
+  // Уведомляем все окна о необходимости перезагрузить заметки
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('notes-reloaded', data);
+  }
+  noteWindows.forEach((window, noteId) => {
+    if (!window.isDestroyed()) {
+      // Отправляем обновленную заметку, если она открыта
+      const note = data.notes.find(n => n.id === noteId);
+      if (note) {
+        window.webContents.send('note-updated', noteId, note);
+      }
+    }
+  });
+  return data;
+});
+
 ipcMain.handle('schedule-reminder', async (event, noteId, reminders) => {
   // Очищаем старые напоминания для этой заметки
   scheduledReminders.forEach((timeout, reminderId) => {
@@ -300,11 +328,23 @@ async function showReminderNotification(noteId, reminder) {
   // Получаем актуальный текст строки из текущего содержимого заметки
   let reminderText = 'Время напоминания';
   if (note.content && reminder.lineIndex !== undefined) {
-    const lines = note.content.split('\n');
-    if (reminder.lineIndex >= 0 && reminder.lineIndex < lines.length) {
-      const lineText = lines[reminder.lineIndex].trim();
-      if (lineText) {
-        reminderText = lineText;
+    // Парсим HTML-контент для получения текста строки
+    const html = note.content;
+    // Разбиваем HTML на строки по </div>, </p> и <br>
+    let processed = html.replace(/<br\s*\/?>/gi, '\n');
+    processed = processed.replace(/<\/div>/gi, '\n');
+    processed = processed.replace(/<\/p>/gi, '\n');
+    const htmlLines = processed.split('\n');
+    
+    if (reminder.lineIndex >= 0 && reminder.lineIndex < htmlLines.length) {
+      // Извлекаем текст из HTML строки
+      const htmlLine = htmlLines[reminder.lineIndex];
+      // Простой способ извлечения текста: удаляем HTML теги
+      let text = htmlLine.replace(/<[^>]*>/g, '').trim();
+      // Декодируем HTML-сущности
+      text = text.replace(/&nbsp;/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+      if (text) {
+        reminderText = text;
       }
     }
   }
@@ -312,6 +352,12 @@ async function showReminderNotification(noteId, reminder) {
   // Если не удалось получить текст из строки, используем сохраненный текст как запасной вариант
   if (reminderText === 'Время напоминания' && reminder.text) {
     reminderText = reminder.text;
+  }
+  
+  // Ограничиваем длину текста уведомления (macOS обычно поддерживает до ~200-250 символов)
+  const maxLength = 200;
+  if (reminderText.length > maxLength) {
+    reminderText = reminderText.substring(0, maxLength) + '...';
   }
   
   const notification = new Notification({
@@ -416,6 +462,179 @@ app.on('activate', async () => {
   }
 });
 
+// Создание меню приложения
+function createMenu() {
+  const template = [
+    {
+      label: app.getName(),
+      submenu: [
+        { 
+          label: 'О приложении ENotes',
+          click: () => {
+            dialog.showMessageBox(mainWindow, {
+              type: 'info',
+              title: 'О приложении ENotes',
+              message: 'ENotes',
+              detail: 'Версия: 1.0.0\n\nПриложение для создания и управления заметками с поддержкой:\n• Иерархической структуры заметок\n• Поиска по заметкам\n• Напоминаний для строк\n• Редактирования в отдельных окнах\n• Автоматического сохранения',
+              buttons: ['OK']
+            });
+          }
+        },
+        { type: 'separator' },
+        { role: 'services', label: 'Службы' },
+        { type: 'separator' },
+        { role: 'hide', label: 'Скрыть ' + app.getName() },
+        { role: 'hideOthers', label: 'Скрыть остальные' },
+        { role: 'unhide', label: 'Показать все' },
+        { type: 'separator' },
+        { role: 'quit', label: 'Выход из ' + app.getName() }
+      ]
+    },
+    {
+      label: 'Файл',
+      submenu: [
+        { label: 'Новая заметка', accelerator: 'CmdOrCtrl+N', click: () => {
+          if (mainWindow) {
+            mainWindow.webContents.send('menu-new-note');
+          }
+        }},
+        { type: 'separator' },
+        { role: 'close', label: 'Закрыть окно' }
+      ]
+    },
+    {
+      label: 'Правка',
+      submenu: [
+        { role: 'undo', label: 'Отменить' },
+        { role: 'redo', label: 'Повторить' },
+        { type: 'separator' },
+        { role: 'cut', label: 'Вырезать' },
+        { role: 'copy', label: 'Копировать' },
+        { role: 'paste', label: 'Вставить' },
+        { role: 'selectAll', label: 'Выделить все' }
+      ]
+    },
+    {
+      label: 'Вид',
+      submenu: [
+        { role: 'reload', label: 'Перезагрузить' },
+        { role: 'forceReload', label: 'Принудительно перезагрузить' },
+        { role: 'toggleDevTools', label: 'Инструменты разработчика' },
+        { type: 'separator' },
+        { role: 'resetZoom', label: 'Обычный размер' },
+        { role: 'zoomIn', label: 'Увеличить' },
+        { role: 'zoomOut', label: 'Уменьшить' },
+        { type: 'separator' },
+        { role: 'togglefullscreen', label: 'Полноэкранный режим' }
+      ]
+    },
+    {
+      label: 'Справка',
+      submenu: [
+        {
+          label: 'О приложении',
+          click: () => {
+            dialog.showMessageBox(mainWindow, {
+              type: 'info',
+              title: 'О приложении ENotes',
+              message: 'ENotes',
+              detail: 'Версия: 1.0.0\n\nПриложение для создания и управления заметками с поддержкой:\n• Иерархической структуры заметок\n• Поиска по заметкам\n• Напоминаний для строк\n• Редактирования в отдельных окнах\n• Автоматического сохранения',
+              buttons: ['OK']
+            });
+          }
+        },
+        {
+          label: 'Клавиатурные сокращения',
+          click: () => {
+            const shortcuts = `
+КЛАВИАТУРНЫЕ СОКРАЩЕНИЯ
+
+Общие:
+⌘N      - Создать новую заметку
+⌘F      - Поиск заметок
+⌘T      - Открыть заметку в новом окне
+⌘R      - Создать напоминание для строки (в редакторе)
+
+Навигация по заметкам:
+↑/↓     - Перемещение по заметкам
+←/→     - Свернуть/развернуть заметку
+⌘↑/⌘↓  - Переместить заметку вверх/вниз
+⌘←/⌘→  - Уменьшить/увеличить уровень вложенности
+Enter   - Редактировать название заметки
+Tab     - Перейти к редактированию заметки
+⌘⌫     - Удалить заметку
+
+Редактирование заметки:
+⌘N      - Создать новую заметку
+⌘T      - Открыть в новом окне
+⌘R      - Создать напоминание для строки
+Option+↑/↓ - Переместить строку вверх/вниз
+Tab     - Переключится на боковое меню
+Enter   - Создать элемент списка (если строка начинается с маркера)
+
+Модальные окна:
+Enter   - Сохранить
+Escape  - Отменить
+            `.trim();
+            
+            dialog.showMessageBox(mainWindow, {
+              type: 'info',
+              title: 'Клавиатурные сокращения',
+              message: 'Клавиатурные сокращения',
+              detail: shortcuts,
+              buttons: ['OK']
+            });
+          }
+        },
+        {
+          label: 'Функции приложения',
+          click: () => {
+            const features = `
+ФУНКЦИИ ПРИЛОЖЕНИЯ
+
+Основные возможности:
+• Создание и редактирование заметок
+• Иерархическая структура заметок (вложенность)
+• Поиск по содержимому заметок
+• Автоматическое сохранение изменений
+• Корзина для удаленных заметок
+
+Напоминания:
+• Создание напоминаний для строк в заметках
+• Системные уведомления macOS
+• Быстрый выбор даты (завтра, через неделю и т.д.)
+• Редактирование и удаление напоминаний
+
+Редактирование:
+• Редактирование в основном окне
+• Редактирование в отдельных окнах
+• Автоматическое создание списков
+• Перемещение строк вверх/вниз
+• Работа с отступами
+
+Управление:
+• Перетаскивание заметок для изменения структуры
+• Клавиатурная навигация
+• Автоматическое извлечение заголовка из содержимого
+            `.trim();
+            
+            dialog.showMessageBox(mainWindow, {
+              type: 'info',
+              title: 'Функции приложения',
+              message: 'Функции ENotes',
+              detail: features,
+              buttons: ['OK']
+            });
+          }
+        }
+      ]
+    }
+  ];
+
+  const menu = Menu.buildFromTemplate(template);
+  Menu.setApplicationMenu(menu);
+}
+
 app.whenReady().then(async () => {
   // Запрашиваем разрешение на уведомления (macOS)
   if (Notification.isSupported()) {
@@ -428,10 +647,66 @@ app.whenReady().then(async () => {
     }
   }
   
+  // Создаем меню приложения
+  createMenu();
+  
   await createMainWindow();
   
   // Инициализируем напоминания
   await initializeReminders();
+
+  // Отслеживание изменений файла заметок для синхронизации
+  let fileWatchTimeout = null;
+  
+  try {
+    const stats = await fs.stat(DATA_FILE);
+    lastModified = stats.mtimeMs;
+  } catch (error) {
+    // Файл еще не существует
+  }
+  
+  fsSync.watchFile(DATA_FILE, { interval: 1000 }, async (curr, prev) => {
+    // Проверяем, что файл действительно изменился (не только mtime)
+    if (curr.mtimeMs === prev.mtimeMs) return;
+    
+    // Игнорируем изменения, сделанные самим приложением (debounce)
+    if (fileWatchTimeout) {
+      clearTimeout(fileWatchTimeout);
+    }
+    
+    fileWatchTimeout = setTimeout(async () => {
+      try {
+        const newStats = await fs.stat(DATA_FILE);
+        // Проверяем, что изменение не от нашего приложения
+        if (newStats.mtimeMs === lastModified) return;
+        
+        lastModified = newStats.mtimeMs;
+        
+        // Перезагружаем заметки
+        const data = await loadNotes();
+        
+        // Уведомляем главное окно
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('notes-reloaded', data);
+        }
+        
+        // Уведомляем все окна заметок об обновлении
+        noteWindows.forEach((window, noteId) => {
+          if (!window.isDestroyed()) {
+            const note = data.notes.find(n => n.id === noteId);
+            if (note) {
+              window.webContents.send('note-updated', noteId, note);
+            }
+          }
+        });
+        
+        // Обновляем напоминания
+        await initializeReminders();
+      } catch (error) {
+        console.error('Error reloading notes from file:', error);
+      }
+    }, 500); // Задержка 500ms для debounce
+  });
 
   // Восстановление окон при запуске
   const savedWindows = await loadWindows();

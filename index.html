@@ -26,19 +26,34 @@
       <!-- Bottom buttons -->
       <div class="sidebar-footer">
         <button id="new-note-btn" class="btn btn-primary">New Note</button>
-        <button id="toggle-trash-btn" class="btn btn-secondary">Notes</button>
+        <button id="toggle-trash-btn" class="btn btn-secondary">Trash</button>
         <button id="clear-trash-btn" class="btn btn-danger" style="display: none;">Очистить все</button>
       </div>
     </div>
     
     <!-- Main content -->
     <div class="main-content">
-      <div class="note-header">
-        <input type="text" id="note-title-display" class="note-title-display" placeholder="New Note">
-        <div id="note-updated" class="note-updated"></div>
+      <div id="note-empty-state" class="note-empty-state">
+        <div class="empty-state-icon">📝</div>
+        <div class="empty-state-title">Нет заметок</div>
+        <div class="empty-state-text">Создайте новую заметку, чтобы начать</div>
       </div>
-      <div class="note-editor-container">
-        <textarea id="note-content" class="note-editor" placeholder="Начните вводить текст..."></textarea>
+      <div id="note-content-wrapper" style="display: none;">
+        <div class="note-header">
+          <input type="text" id="note-title-display" class="note-title-display" placeholder="New Note">
+          <div id="note-updated" class="note-updated"></div>
+        </div>
+        <div class="format-toolbar">
+          <button id="format-bold" class="format-btn" title="Bold (Cmd+B)">
+            <strong>B</strong>
+          </button>
+          <button id="format-strike" class="format-btn" title="Strike (Cmd+S)">
+            <s>S</s>
+          </button>
+        </div>
+        <div class="note-editor-container">
+          <div id="note-content" class="note-editor" contenteditable="true" placeholder="Начните вводить текст..."></div>
+        </div>
       </div>
     </div>
   </div>

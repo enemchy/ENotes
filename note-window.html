@@ -15,8 +15,16 @@
       <input type="text" id="note-title-input" class="note-title-input" placeholder="New Note">
       <div id="note-updated-relative" class="note-updated-relative"></div>
     </div>
+    <div class="format-toolbar">
+      <button id="format-bold" class="format-btn" title="Bold (Cmd+B)">
+        <strong>B</strong>
+      </button>
+      <button id="format-strike" class="format-btn" title="Strike (Cmd+S)">
+        <s>S</s>
+      </button>
+    </div>
     <div class="note-editor-container">
-      <textarea id="note-content" class="note-editor" placeholder="Начните вводить текст..."></textarea>
+      <div id="note-content" class="note-editor" contenteditable="true" placeholder="Начните вводить текст..."></div>
     </div>
   </div>
   

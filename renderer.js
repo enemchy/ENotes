@@ -14,6 +14,8 @@ const notesList = document.getElementById('notes-list');
 const noteTitleDisplay = document.getElementById('note-title-display');
 const noteUpdated = document.getElementById('note-updated');
 const noteContent = document.getElementById('note-content');
+const noteEmptyState = document.getElementById('note-empty-state');
+const noteContentWrapper = document.getElementById('note-content-wrapper');
 const newNoteBtn = document.getElementById('new-note-btn');
 const toggleTrashBtn = document.getElementById('toggle-trash-btn');
 const clearTrashBtn = document.getElementById('clear-trash-btn');
@@ -28,9 +30,12 @@ const reminderTimeInput = document.getElementById('reminder-time');
 const reminderSaveBtn = document.getElementById('reminder-save-btn');
 const reminderCancelBtn = document.getElementById('reminder-cancel-btn');
 const reminderDeleteBtn = document.getElementById('reminder-delete-btn');
+const formatBoldBtn = document.getElementById('format-bold');
+const formatStrikeBtn = document.getElementById('format-strike');
 
 let currentReminderLineIndex = null;
 let currentReminderId = null;
+let savedSelection = null;
 
 // Утилиты
 function generateId() {
@@ -75,11 +80,205 @@ function getRelativeTime(date) {
 
 function extractTitleFromContent(content) {
   if (!content) return 'New Note';
-  const firstLine = content.trim().split('\n')[0];
+  // Извлекаем текст из HTML, если это HTML
+  let text = content;
+  if (content.includes('<')) {
+    const tempDiv = document.createElement('div');
+    tempDiv.innerHTML = content;
+    text = tempDiv.textContent || tempDiv.innerText || '';
+  }
+  const firstLine = text.trim().split('\n')[0];
   if (firstLine.length > 50) {
     return firstLine.substring(0, 50) + '...';
   }
   return firstLine || 'New Note';
+}
+
+// Функции для работы с курсором
+function saveSelection() {
+  const selection = window.getSelection();
+  if (selection.rangeCount > 0) {
+    const range = selection.getRangeAt(0);
+    savedSelection = {
+      range: range.cloneRange(),
+      startContainer: range.startContainer,
+      startOffset: range.startOffset,
+      endContainer: range.endContainer,
+      endOffset: range.endOffset,
+      text: range.toString()
+    };
+  }
+}
+
+function restoreSelection() {
+  if (!savedSelection) return;
+  
+  const selection = window.getSelection();
+  
+  // Пытаемся восстановить исходный Range
+  try {
+    const range = savedSelection.range;
+    // Проверяем, что контейнеры все еще валидны
+    if (range.startContainer && range.endContainer && 
+        noteContent.contains(range.startContainer) && 
+        noteContent.contains(range.endContainer)) {
+      selection.removeAllRanges();
+      selection.addRange(range);
+      savedSelection = null;
+      return;
+    }
+  } catch (e) {
+    // Range невалиден, пробуем другой способ
+  }
+  
+  // Альтернативный способ: находим текст и выделяем его
+  if (savedSelection.text) {
+    try {
+      const textToFind = savedSelection.text;
+      const walker = document.createTreeWalker(
+        noteContent,
+        NodeFilter.SHOW_TEXT,
+        null
+      );
+      
+      let node;
+      while (node = walker.nextNode()) {
+        const text = node.textContent;
+        const index = text.indexOf(textToFind);
+        if (index !== -1) {
+          const range = document.createRange();
+          range.setStart(node, index);
+          range.setEnd(node, index + textToFind.length);
+          selection.removeAllRanges();
+          selection.addRange(range);
+          savedSelection = null;
+          return;
+        }
+      }
+    } catch (e) {
+      // Не удалось восстановить выделение
+    }
+  }
+  
+  savedSelection = null;
+}
+
+// Функции форматирования
+function formatText(command, value = null) {
+  const selection = window.getSelection();
+  if (selection.rangeCount === 0) return;
+  
+  const range = selection.getRangeAt(0);
+  
+  // Сохраняем выделенный текст для восстановления
+  const selectedText = range.toString();
+  const isCollapsed = range.collapsed;
+  
+  // Сохраняем информацию о выделении ДО применения форматирования
+  saveSelection();
+  
+  // Применяем форматирование
+  document.execCommand(command, false, value);
+  
+  // Обновляем состояние кнопок
+  updateFormatButtons();
+  
+  // Восстанавливаем выделение после применения форматирования
+  // execCommand обычно сохраняет выделение, но может его немного изменить
+  // Проверяем, осталось ли выделение
+  requestAnimationFrame(() => {
+    const newSelection = window.getSelection();
+    
+    // Если выделение отсутствует или изменилось, восстанавливаем его
+    if (newSelection.rangeCount === 0 || 
+        (newSelection.rangeCount > 0 && newSelection.getRangeAt(0).toString() !== selectedText && !isCollapsed)) {
+      // Восстанавливаем выделение
+      if (!isCollapsed && selectedText) {
+        // Пытаемся найти отформатированный текст
+        const allTextNodes = [];
+        const walker = document.createTreeWalker(
+          noteContent,
+          NodeFilter.SHOW_TEXT,
+          null
+        );
+        
+        let node;
+        while ((node = walker.nextNode())) {
+          allTextNodes.push(node);
+        }
+        
+        // Ищем текст, который содержит сохраненный текст
+        let found = false;
+        for (const textNode of allTextNodes) {
+          const text = textNode.textContent;
+          const index = text.indexOf(selectedText);
+          if (index !== -1) {
+            const newRange = document.createRange();
+            newRange.setStart(textNode, index);
+            newRange.setEnd(textNode, index + selectedText.length);
+            newSelection.removeAllRanges();
+            newSelection.addRange(newRange);
+            found = true;
+            break;
+          }
+        }
+        
+        // Если не нашли, пробуем восстановить по сохраненному Range
+        if (!found) {
+          restoreSelection();
+        }
+      } else {
+        // Если курсор был, просто восстанавливаем позицию
+        restoreSelection();
+      }
+    }
+    
+    // Фокусируем редактор только если он еще не в фокусе
+    if (document.activeElement !== noteContent) {
+      noteContent.focus();
+    }
+  });
+}
+
+function updateFormatButtons() {
+  if (!formatBoldBtn || !formatStrikeBtn) return;
+  
+  // Проверяем активное форматирование
+  if (document.queryCommandState('bold')) {
+    formatBoldBtn.classList.add('active');
+  } else {
+    formatBoldBtn.classList.remove('active');
+  }
+  
+  if (document.queryCommandState('strikeThrough')) {
+    formatStrikeBtn.classList.add('active');
+  } else {
+    formatStrikeBtn.classList.remove('active');
+  }
+}
+
+// Получить текст из HTML строки (для работы с напоминаниями и списками)
+function getTextFromHTML(html) {
+  if (!html) return '';
+  const tempDiv = document.createElement('div');
+  tempDiv.innerHTML = html;
+  return tempDiv.textContent || tempDiv.innerText || '';
+}
+
+// Получить HTML контент по строкам (для работы с напоминаниями)
+function getHTMLContentAsLines(html) {
+  if (!html) return [''];
+  // Разбиваем HTML на строки по <br>, </div>, </p> и переносам строк
+  // Заменяем <br> на специальный маркер, затем разбиваем
+  let processed = html.replace(/<br\s*\/?>/gi, '\n');
+  processed = processed.replace(/<\/div>/gi, '\n');
+  processed = processed.replace(/<\/p>/gi, '\n');
+  
+  // Разбиваем на строки
+  const lines = processed.split('\n');
+  
+  // Очищаем пустые строки в начале и конце, но сохраняем их внутри
+  return lines.length > 0 ? lines : [''];
 }
 
 // Работа с заметками
@@ -97,6 +296,11 @@ async function loadNotes() {
       window.electronAPI.scheduleReminder(note.id, note.reminders);
     }
   });
+  
+  // Обновляем текст кнопки переключения режима
+  toggleTrashBtn.textContent = isTrashMode ? 'Notes' : 'Trash';
+  clearTrashBtn.style.display = isTrashMode ? 'block' : 'none';
+  newNoteBtn.style.display = isTrashMode ? 'none' : 'block';
   
   renderNotes();
   
@@ -116,7 +320,13 @@ async function loadNotes() {
         selectNote(lastUpdatedNote.id);
         notesList.focus();
       }, 100);
+    } else {
+      // Нет активных заметок - показываем пустое состояние
+      renderNoteContent();
     }
+  } else {
+    // Нет заметок или режим корзины - показываем пустое состояние
+    renderNoteContent();
   }
 }
 
@@ -579,16 +789,52 @@ function selectNote(noteId) {
 
 function renderNoteContent() {
   const note = notes.find(n => n.id === selectedNoteId);
-  if (note) {
+  
+  // Проверяем, есть ли активные заметки (не в корзине)
+  const activeNotes = notes.filter(n => !n.deletedAt);
+  const hasNotes = activeNotes.length > 0;
+  
+  if (!hasNotes) {
+    // Нет заметок вообще - показываем пустое состояние
+    noteEmptyState.style.display = 'flex';
+    noteContentWrapper.style.display = 'none';
+    clearReminderIndicators();
+    return;
+  }
+  
+  // Сохраняем позицию курсора перед обновлением контента
+  saveSelection();
+  
+  if (note && !note.deletedAt) {
+    // Есть заметка - показываем содержимое
+    noteEmptyState.style.display = 'none';
+    noteContentWrapper.style.display = 'flex';
     noteTitleDisplay.value = note.title || 'New Note';
     noteUpdated.textContent = formatDate(note.updatedAt);
-    noteContent.value = note.content || '';
-    // Обновляем индикаторы напоминаний
-    updateReminderIndicators();
+    noteContent.innerHTML = note.content || '';
+    // Восстанавливаем курсор после небольшой задержки
+    setTimeout(() => {
+      restoreSelection();
+      updateReminderIndicators();
+    }, 0);
+  } else if (selectedNoteId && note && note.deletedAt) {
+    // Выбрана заметка из корзины - показываем содержимое
+    noteEmptyState.style.display = 'none';
+    noteContentWrapper.style.display = 'flex';
+    noteTitleDisplay.value = note.title || 'New Note';
+    noteUpdated.textContent = formatDate(note.updatedAt);
+    noteContent.innerHTML = note.content || '';
+    setTimeout(() => {
+      restoreSelection();
+      clearReminderIndicators();
+    }, 0);
   } else {
+    // Нет выбранной заметки - показываем пустое состояние
+    noteEmptyState.style.display = 'flex';
+    noteContentWrapper.style.display = 'none';
     noteTitleDisplay.value = 'New Note';
     noteUpdated.textContent = '';
-    noteContent.value = '';
+    noteContent.innerHTML = '';
     clearReminderIndicators();
   }
 }
@@ -692,28 +938,182 @@ noteContent.addEventListener('input', () => {
   
   const note = notes.find(n => n.id === selectedNoteId);
   if (note) {
-    const newContent = noteContent.value;
+    // Сохраняем старый контент ДО обновления
     const oldContent = note.content || '';
+    const newContent = noteContent.innerHTML;
     note.content = newContent;
     note.updatedAt = new Date().toISOString();
     
-    // Удаляем напоминания для пустых строк
+    // Обновляем и удаляем напоминания для измененных строк
     if (note.reminders && note.reminders.length > 0) {
-      const lines = newContent.split('\n');
+      const lines = getHTMLContentAsLines(newContent);
+      
+      // Если весь контент пустой, удаляем все напоминания
+      const allText = lines.map(line => getTextFromHTML(line).trim()).join('');
+      if (!allText) {
+        note.reminders = [];
+        window.electronAPI.scheduleReminder(selectedNoteId, []);
+        debouncedSave();
+        renderNotes();
+        updateReminderIndicators();
+        return;
+      }
+      
       const remindersToRemove = [];
+      let remindersUpdated = false;
       
       note.reminders.forEach(reminder => {
+        // Проверяем, что lineIndex существует и является числом
+        if (reminder.lineIndex === null || reminder.lineIndex === undefined) {
+          // Если lineIndex не установлен, пропускаем это напоминание
+          console.warn(`Reminder ${reminder.id} has no lineIndex, skipping`);
+          return;
+        }
+        
+        // Проверяем, указывает ли текущий индекс на правильную строку
+        let foundCorrectIndex = false;
         if (reminder.lineIndex >= 0 && reminder.lineIndex < lines.length) {
-          const line = lines[reminder.lineIndex].trim();
-          if (!line) {
-            // Строка пустая, удаляем напоминание
+          const lineText = getTextFromHTML(lines[reminder.lineIndex]).trim();
+          const reminderTextTrimmed = (reminder.text || '').trim();
+          
+          // Проверяем, совпадает ли текст (с некоторой толерантностью к изменениям)
+          // Используем частичное совпадение, так как текст мог немного измениться
+          if (lineText && reminderTextTrimmed) {
+            // Если тексты совпадают или похожи, считаем индекс правильным
+            // Используем более строгое сравнение: текст должен совпадать хотя бы на 50%
+            const minLength = Math.min(lineText.length, reminderTextTrimmed.length);
+            const maxLength = Math.max(lineText.length, reminderTextTrimmed.length);
+            
+            if (lineText === reminderTextTrimmed) {
+              // Полное совпадение
+              foundCorrectIndex = true;
+              if (reminder.text !== lineText) {
+                reminder.text = lineText;
+                remindersUpdated = true;
+              }
+            } else if (minLength > 0 && maxLength > 0) {
+              // Частичное совпадение - проверяем начало строки
+              const checkLength = Math.min(15, minLength);
+              const lineStart = lineText.substring(0, checkLength);
+              const reminderStart = reminderTextTrimmed.substring(0, checkLength);
+              
+              if (lineStart === reminderStart || 
+                  lineText.includes(reminderStart) ||
+                  reminderTextTrimmed.includes(lineStart)) {
+                foundCorrectIndex = true;
+                // Обновляем текст напоминания на актуальный
+                reminder.text = lineText;
+                remindersUpdated = true;
+              }
+            }
+          } else if (!lineText && !reminderTextTrimmed) {
+            // Оба пустые - считаем совпадением (для пустых строк)
+            foundCorrectIndex = true;
+          }
+        }
+        
+        // Если индекс не указывает на правильную строку, пытаемся найти строку по содержимому
+        if (!foundCorrectIndex) {
+          const reminderTextTrimmed = (reminder.text || '').trim();
+          let foundIndex = -1;
+          
+          // Ищем строку с похожим содержимым
+          // ВАЖНО: ищем только среди строк, которые еще не имеют напоминаний на этом индексе
+          const usedIndices = new Set();
+          note.reminders.forEach(r => {
+            if (r.id !== reminder.id && r.lineIndex !== null && r.lineIndex !== undefined) {
+              usedIndices.add(r.lineIndex);
+            }
+          });
+          
+          for (let i = 0; i < lines.length; i++) {
+            // Пропускаем строки, которые уже заняты другими напоминаниями
+            // НО если это текущий индекс напоминания, не пропускаем (может быть обновление)
+            if (usedIndices.has(i) && i !== reminder.lineIndex) continue;
+            
+            const lineText = getTextFromHTML(lines[i]).trim();
+            if (lineText && reminderTextTrimmed) {
+              // Проверяем совпадение (с толерантностью к изменениям)
+              // Используем более строгое сравнение - проверяем начало строки
+              const checkLength = Math.min(20, Math.min(lineText.length, reminderTextTrimmed.length));
+              if (checkLength > 0) {
+                const lineStart = lineText.substring(0, checkLength);
+                const reminderStart = reminderTextTrimmed.substring(0, checkLength);
+                
+                // Более строгое сравнение: начало должно совпадать
+                if (lineText === reminderTextTrimmed || lineStart === reminderStart) {
+                  foundIndex = i;
+                  break;
+                }
+              }
+            }
+          }
+          
+          // Если не нашли по строгому совпадению, ищем более мягко
+          if (foundIndex === -1) {
+            for (let i = 0; i < lines.length; i++) {
+              if (usedIndices.has(i) && i !== reminder.lineIndex) continue;
+              
+              const lineText = getTextFromHTML(lines[i]).trim();
+              if (lineText && reminderTextTrimmed) {
+                const checkLength = Math.min(10, Math.min(lineText.length, reminderTextTrimmed.length));
+                if (checkLength > 0) {
+                  const lineStart = lineText.substring(0, checkLength);
+                  const reminderStart = reminderTextTrimmed.substring(0, checkLength);
+                  
+                  if (lineText.includes(reminderStart) || reminderTextTrimmed.includes(lineStart)) {
+                    foundIndex = i;
+                    break;
+                  }
+                }
+              }
+            }
+          }
+          
+          if (foundIndex >= 0) {
+            // Нашли правильную строку - обновляем индекс и текст
+            reminder.lineIndex = foundIndex;
+            const lineText = getTextFromHTML(lines[foundIndex]).trim();
+            if (reminder.text !== lineText) {
+              reminder.text = lineText;
+            }
+            remindersUpdated = true;
+            foundCorrectIndex = true;
+          }
+        }
+        
+        // Если не удалось найти правильную строку, проверяем, нужно ли удалить напоминание
+        if (!foundCorrectIndex) {
+          // Проверяем, была ли строка удалена или стала пустой
+          if (reminder.lineIndex >= 0 && reminder.lineIndex < lines.length) {
+            const lineText = getTextFromHTML(lines[reminder.lineIndex]).trim();
+            if (!lineText) {
+              // Строка пустая - удаляем напоминание
+              const rawLine = lines[reminder.lineIndex];
+              if (rawLine && typeof rawLine === 'string') {
+                const rawText = rawLine.replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ').trim();
+                if (!rawText) {
+                  remindersToRemove.push(reminder.id);
+                }
+              } else {
+                remindersToRemove.push(reminder.id);
+              }
+            }
+          } else if (reminder.lineIndex >= lines.length + 1) {
+            // Индекс сильно выходит за пределы - строка была удалена
             remindersToRemove.push(reminder.id);
           }
+          // Если индекс близок к концу (lines.length), возможно строка только что была добавлена
+          // Оставляем напоминание на месте, чтобы не потерять его
         }
       });
       
       if (remindersToRemove.length > 0) {
         note.reminders = note.reminders.filter(r => !remindersToRemove.includes(r.id));
+        remindersUpdated = true;
+      }
+      
+      if (remindersUpdated) {
         // Обновляем напоминания в main процессе
         window.electronAPI.scheduleReminder(selectedNoteId, note.reminders);
       }
@@ -723,9 +1123,10 @@ noteContent.addEventListener('input', () => {
     // Если заметка называется по текущей дате, добавляем первую непустую строку
     const currentDateTitle = formatDateShort(new Date(note.createdAt));
     if (note.title === currentDateTitle || !note.title || note.title === 'New Note') {
-      const firstLine = note.content.trim().split('\n').find(line => line.trim());
-      if (firstLine && firstLine.trim()) {
-        const extractedTitle = firstLine.trim().substring(0, 50);
+      const lines = getHTMLContentAsLines(note.content);
+      const firstLine = lines.find(line => getTextFromHTML(line).trim());
+      if (firstLine) {
+        const extractedTitle = getTextFromHTML(firstLine).trim().substring(0, 50);
         if (extractedTitle) {
           if (note.title === currentDateTitle) {
             note.title = currentDateTitle + ' ' + extractedTitle;
@@ -737,8 +1138,9 @@ noteContent.addEventListener('input', () => {
     }
     
     debouncedSave();
-    renderNoteContent();
+    // Не вызываем renderNoteContent() здесь, чтобы не терять курсор
     renderNotes();
+    updateReminderIndicators();
   }
 });
 
@@ -827,6 +1229,7 @@ notesList.addEventListener('keydown', (e) => {
     case 'Tab':
       e.preventDefault();
       noteContent.focus();
+      // Tab в списке заметок переключает на редактор
       break;
     case 'Backspace':
       if (e.metaKey || e.ctrlKey) {
@@ -845,58 +1248,268 @@ notesList.addEventListener('keydown', (e) => {
   }
 });
 
+// Обработчики форматирования
+if (formatBoldBtn) {
+  formatBoldBtn.addEventListener('click', () => {
+    formatText('bold');
+  });
+}
+
+if (formatStrikeBtn) {
+  formatStrikeBtn.addEventListener('click', () => {
+    formatText('strikeThrough');
+  });
+}
+
+
+// Обновление состояния кнопок форматирования при изменении выделения
+noteContent.addEventListener('selectionchange', updateFormatButtons);
+noteContent.addEventListener('keyup', updateFormatButtons);
+noteContent.addEventListener('mouseup', updateFormatButtons);
+
 // Клавиатурные сокращения для редактора
 noteContent.addEventListener('keydown', (e) => {
-  if (e.key === 'Tab' && !e.shiftKey) {
+  // Bold (Cmd+B)
+  if ((e.metaKey || e.ctrlKey) && e.key === 'b' && !e.shiftKey && !e.altKey) {
     e.preventDefault();
-    notesList.focus();
-  } else if (e.key === 'Tab' && e.shiftKey) {
+    formatText('bold');
+    return;
+  }
+  
+  // Strike (Cmd+S)
+  if ((e.metaKey || e.ctrlKey) && e.key === 's' && !e.shiftKey && !e.altKey) {
     e.preventDefault();
-    // Уменьшение отступа
-    const textarea = e.target;
-    const start = textarea.selectionStart;
-    const end = textarea.selectionEnd;
-    const value = textarea.value;
+    formatText('strikeThrough');
+    return;
+  }
+  
+  if (e.key === 'Tab' && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey) {
+    e.preventDefault();
+    // Увеличение отступа для contentEditable - добавляем пробелы в начало строки
+    const selection = window.getSelection();
+    if (selection.rangeCount === 0) return;
     
-    if (start === end && start > 0 && value[start - 1] === '\n') {
-      const lineStart = value.lastIndexOf('\n', start - 2) + 1;
-      const line = value.substring(lineStart, start - 1);
-      if (line.startsWith('  ') || line.startsWith('\t')) {
-        const newValue = value.substring(0, lineStart) + line.substring(1) + '\n' + value.substring(end);
-        textarea.value = newValue;
-        textarea.setSelectionRange(start - 1, start - 1);
+    const range = selection.getRangeAt(0);
+    
+    // Перемещаем курсор в начало строки
+    const lineStartRange = range.cloneRange();
+    lineStartRange.collapse(true);
+    
+    // Ищем начало строки (до предыдущего div или до начала контейнера)
+    let container = range.commonAncestorContainer;
+    let currentNode = container.nodeType === Node.TEXT_NODE ? container.parentElement : container;
+    while (currentNode && currentNode !== noteContent && !currentNode.tagName.match(/^(P|DIV|LI)$/i)) {
+      currentNode = currentNode.parentElement;
+    }
+    
+    if (!currentNode) return;
+    
+    // Если это первый элемент или currentNode === noteContent, работаем с текстом напрямую
+    if (currentNode === noteContent || !currentNode.previousSibling) {
+      // Это первая строка или весь текст в одном узле
+      const textBefore = currentNode === noteContent ? noteContent.textContent || '' : currentNode.textContent || '';
+      const listMatchBefore = textBefore.match(/^(\s*)([-*+]\s|(\d+\.\s))/);
+      
+      // Просто вставляем 2 пробела в начало через insertText
+      const startRange = document.createRange();
+      if (currentNode === noteContent) {
+        // Если весь текст в noteContent, перемещаемся в начало
+        startRange.setStart(noteContent, 0);
+      } else {
+        startRange.setStart(currentNode, 0);
+      }
+      startRange.collapse(true);
+      selection.removeAllRanges();
+      selection.addRange(startRange);
+      document.execCommand('insertText', false, '  ');
+      
+      // Если это элемент списка, устанавливаем курсор после маркера
+      if (listMatchBefore) {
+        requestAnimationFrame(() => {
+          const textAfter = currentNode === noteContent ? noteContent.textContent || '' : currentNode.textContent || '';
+          const listMatchAfter = textAfter.match(/^(\s*)([-*+]\s|(\d+\.\s))/);
+          if (listMatchAfter) {
+            const markerLength = listMatchAfter[0].length;
+            let textNode = null;
+            if (currentNode === noteContent) {
+              textNode = noteContent.firstChild;
+            } else {
+              textNode = currentNode.firstChild;
+            }
+            if (textNode && textNode.nodeType === Node.TEXT_NODE && textNode.textContent.length >= markerLength) {
+              const newRange = document.createRange();
+              newRange.setStart(textNode, markerLength);
+              newRange.collapse(true);
+              selection.removeAllRanges();
+              selection.addRange(newRange);
+            }
+          }
+        });
+      }
+      noteContent.focus();
+      return;
+    }
+    
+    // Для элементов списка добавляем пробелы в начало
+    const textContent = currentNode.textContent || '';
+    const listMatch = textContent.match(/^(\s*)([-*+]\s|(\d+\.\s))/);
+    
+    if (listMatch) {
+      // Перемещаемся в начало элемента и вставляем пробелы
+      const startRange = document.createRange();
+      startRange.setStart(currentNode, 0);
+      startRange.collapse(true);
+      selection.removeAllRanges();
+      selection.addRange(startRange);
+      document.execCommand('insertText', false, '  ');
+      
+      // После вставки пробелов нужно установить курсор после маркера списка
+      // Находим первый текстовый узел после вставки
+      requestAnimationFrame(() => {
+        const newTextContent = currentNode.textContent || '';
+        const newListMatch = newTextContent.match(/^(\s*)([-*+]\s|(\d+\.\s))/);
+        if (newListMatch) {
+          const markerLength = newListMatch[0].length; // длина отступа + маркера + пробела
+          // Находим текстовый узел с маркером
+          let textNode = null;
+          for (let node = currentNode.firstChild; node; node = node.nextSibling) {
+            if (node.nodeType === Node.TEXT_NODE) {
+              textNode = node;
+              break;
+            }
+          }
+          if (textNode && textNode.textContent.length >= markerLength) {
+            const newRange = document.createRange();
+            newRange.setStart(textNode, markerLength);
+            newRange.collapse(true);
+            selection.removeAllRanges();
+            selection.addRange(newRange);
+          }
+        }
+      });
+    } else {
+      // Для обычного текста тоже вставляем в начало
+      const startRange = document.createRange();
+      startRange.setStart(currentNode, 0);
+      startRange.collapse(true);
+      selection.removeAllRanges();
+      selection.addRange(startRange);
+      document.execCommand('insertText', false, '  ');
+    }
+    
+    noteContent.focus();
+    noteContent.dispatchEvent(new Event('input'));
+    return;
+  } else if (e.key === 'Tab' && e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey) {
+    e.preventDefault();
+    // Уменьшение отступа для contentEditable - убираем пробелы из начала строки
+    const selection = window.getSelection();
+    if (selection.rangeCount === 0) return;
+    
+    const range = selection.getRangeAt(0);
+    
+    // Ищем начало строки
+    let container = range.commonAncestorContainer;
+    let currentNode = container.nodeType === Node.TEXT_NODE ? container.parentElement : container;
+    while (currentNode && currentNode !== noteContent && !currentNode.tagName.match(/^(P|DIV|LI)$/i)) {
+      currentNode = currentNode.parentElement;
+    }
+    
+    if (!currentNode) return;
+    
+    // Получаем весь текст элемента
+    const textContent = currentNode === noteContent ? noteContent.textContent || '' : currentNode.textContent || '';
+    const listMatch = textContent.match(/^(\s*)([-*+]\s|(\d+\.\s))/);
+    
+    if (listMatch) {
+      const currentIndent = listMatch[1];
+      const marker = listMatch[2];
+      const textAfter = textContent.substring(listMatch[0].length);
+      
+      if (currentIndent.length >= 2) {
+        // Есть отступ - убираем 2 пробела
+        const newIndent = currentIndent.substring(2);
+        const newText = newIndent + marker + textAfter;
+        
+        // Обновляем содержимое элемента
+        if (currentNode === noteContent) {
+          noteContent.textContent = newText;
+        } else {
+          currentNode.textContent = newText;
+        }
+        
+        // Устанавливаем курсор после маркера списка (не в начале, а после маркера)
+        const markerLength = marker.length; // длина маркера (например, "- " = 2)
+        const cursorPosition = newIndent.length + markerLength;
+        
+        const newRange = document.createRange();
+        const targetNode = currentNode === noteContent ? noteContent.firstChild : currentNode.firstChild;
+        if (targetNode && targetNode.nodeType === Node.TEXT_NODE) {
+          newRange.setStart(targetNode, cursorPosition);
+        } else {
+          newRange.setStart(currentNode === noteContent ? noteContent : currentNode, cursorPosition);
+        }
+        newRange.collapse(true);
+        selection.removeAllRanges();
+        selection.addRange(newRange);
+      } else if (currentIndent.length === 0) {
+        // Нет отступа, но есть маркер списка - удаляем маркер
+        const newText = textAfter;
+        
+        // Обновляем содержимое элемента
+        if (currentNode === noteContent) {
+          noteContent.textContent = newText;
+        } else {
+          currentNode.textContent = newText;
+        }
+        
+        // Устанавливаем курсор в начало
+        const newRange = document.createRange();
+        const targetNode = currentNode === noteContent ? noteContent.firstChild : currentNode.firstChild;
+        if (targetNode && targetNode.nodeType === Node.TEXT_NODE) {
+          newRange.setStart(targetNode, 0);
+        } else {
+          newRange.setStart(currentNode === noteContent ? noteContent : currentNode, 0);
+        }
+        newRange.collapse(true);
+        selection.removeAllRanges();
+        selection.addRange(newRange);
+      }
+    } else {
+      // Обычный текст - убираем 2 пробела из начала, если есть
+      if (textContent.startsWith('  ')) {
+        const newText = textContent.substring(2);
+        
+        // Обновляем содержимое элемента
+        if (currentNode === noteContent) {
+          noteContent.textContent = newText;
+        } else {
+          currentNode.textContent = newText;
+        }
+        
+        // Устанавливаем курсор в начало
+        const newRange = document.createRange();
+        const targetNode = currentNode === noteContent ? noteContent.firstChild : currentNode.firstChild;
+        if (targetNode && targetNode.nodeType === Node.TEXT_NODE) {
+          newRange.setStart(targetNode, 0);
+        } else {
+          newRange.setStart(currentNode === noteContent ? noteContent : currentNode, 0);
+        }
+        newRange.collapse(true);
+        selection.removeAllRanges();
+        selection.addRange(newRange);
       }
     }
+    
+    noteContent.focus();
+    noteContent.dispatchEvent(new Event('input'));
+    return;
   } else if (e.altKey && e.key === 'ArrowUp' && !e.metaKey && !e.ctrlKey) {
     e.preventDefault();
     moveLineUp();
   } else if (e.altKey && e.key === 'ArrowDown' && !e.metaKey && !e.ctrlKey) {
     e.preventDefault();
     moveLineDown();
-  } else if (e.key === 'Enter') {
-    // Автоматическое создание элемента списка
-    const textarea = e.target;
-    const start = textarea.selectionStart;
-    const end = textarea.selectionEnd;
-    const value = textarea.value;
-    const lineStart = value.lastIndexOf('\n', start - 1) + 1;
-    const line = value.substring(lineStart, start);
-    
-    // Проверка на маркер списка
-    const listMatch = line.match(/^(\s*)([-*+]\s|(\d+\.\s))/);
-    if (listMatch) {
-      e.preventDefault();
-      const indent = listMatch[1];
-      const marker = listMatch[2];
-      const isNumbered = /^\d+\.\s/.test(marker);
-      const newMarker = isNumbered ? `${parseInt(marker) + 1}. ` : marker;
-      const newLine = '\n' + indent + newMarker;
-      const newValue = value.substring(0, start) + newLine + value.substring(end);
-      textarea.value = newValue;
-      const newPos = start + newLine.length;
-      textarea.setSelectionRange(newPos, newPos);
-      noteContent.dispatchEvent(new Event('input'));
-    }
   } else if ((e.metaKey || e.ctrlKey) && e.key === 'n') {
     e.preventDefault();
     createNote();
@@ -905,52 +1518,315 @@ noteContent.addEventListener('keydown', (e) => {
     if (selectedNoteId) {
       openNoteWindow(selectedNoteId);
     }
+  } else if ((e.metaKey || e.ctrlKey) && e.key === 'r' && !e.shiftKey && !e.altKey) {
+    e.preventDefault();
+    const lineIndex = getLineIndexFromCursor(noteContent);
+    openReminderModal(lineIndex);
+    return;
+  } else if (e.key === 'Enter' && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey) {
+    // Автоматическое создание элемента списка для contentEditable
+    const selection = window.getSelection();
+    if (selection.rangeCount === 0) return;
+    
+    const range = selection.getRangeAt(0);
+    const container = range.commonAncestorContainer;
+    
+    // Получаем текущую строку
+    let currentNode = container.nodeType === Node.TEXT_NODE ? container.parentElement : container;
+    while (currentNode && currentNode !== noteContent && !currentNode.tagName.match(/^(P|DIV|LI)$/i)) {
+      currentNode = currentNode.parentElement;
+    }
+    
+    // Получаем текущий lineIndex ПЕРЕД любыми изменениями DOM
+    const currentLineIndexBefore = getLineIndexFromCursor(noteContent);
+    
+    // Если currentNode === noteContent, значит весь текст в одном текстовом узле или редактор пустой
+    // Проверяем весь текст noteContent
+    let textContent = '';
+    if (currentNode === noteContent) {
+      // Весь текст в одном узле или редактор пустой
+      textContent = noteContent.textContent || '';
+    } else if (currentNode) {
+      textContent = currentNode.textContent || '';
+    } else {
+      return;
+    }
+    
+    // Проверяем начало строки на наличие маркера списка
+    const listMatch = textContent.match(/^(\s*)([-*+]\s|(\d+\.\s))/);
+    
+    if (listMatch) {
+      // Маркер найден - создаем новый элемент списка
+      e.preventDefault();
+      
+      // Отступ определяется пробелами в тексте (Tab теперь добавляет пробелы напрямую)
+      const indent = listMatch[1];
+      const marker = listMatch[2];
+      const isNumbered = /^\d+\.\s/.test(marker);
+      
+      // Для нумерованных списков увеличиваем номер
+      let newMarker = marker;
+      if (isNumbered) {
+        const numberMatch = marker.match(/^(\d+)\.\s/);
+        if (numberMatch) {
+          const currentNumber = parseInt(numberMatch[1]);
+          newMarker = `${currentNumber + 1}. `;
+        }
+      }
+      
+      // Если currentNode === noteContent, нужно сначала создать div для текущего содержимого
+      if (currentNode === noteContent) {
+        // ВАЖНО: сохраняем текущий lineIndex до изменения структуры
+        const note = notes.find(n => n.id === selectedNoteId);
+        const wasSingleLine = noteContent.childNodes.length === 1 && 
+          (noteContent.firstChild.nodeType === Node.TEXT_NODE || 
+           (noteContent.firstChild.nodeType === Node.ELEMENT_NODE && noteContent.firstChild.tagName.toLowerCase() === 'div'));
+        
+        // Обновляем индексы напоминаний, если они были на строке 0 в единой структуре
+        if (note && note.reminders && wasSingleLine) {
+          note.reminders.forEach(reminder => {
+            // Если напоминание было на строке 0, оно должно остаться на строке 0 после создания div
+            if (reminder.lineIndex === 0) {
+              // Оставляем на строке 0, так как первый div будет иметь индекс 0
+              reminder.lineIndex = 0;
+            } else if (reminder.lineIndex > 0) {
+              // Сдвигаем индексы на +1, так как первая строка теперь стала div
+              reminder.lineIndex = reminder.lineIndex + 1;
+            }
+          });
+        }
+        
+        // Создаем div для текущего содержимого (если оно есть после маркера)
+        const textAfter = textContent.substring(listMatch[0].length);
+        const currentDiv = document.createElement('div');
+        currentDiv.textContent = indent + marker + textAfter;
+        // Очищаем noteContent и добавляем текущий div
+        noteContent.innerHTML = '';
+        noteContent.appendChild(currentDiv);
+        
+        // Обновляем currentNode после создания div
+        currentNode = currentDiv;
+      }
+      
+      // Создаем новый элемент списка без пробела (пробел добавим после)
+      const newElement = document.createElement('div');
+      const markerText = indent + newMarker;
+      // Создаем текстовый узел с маркером (без пробела в конце)
+      const textNode = document.createTextNode(markerText);
+      newElement.appendChild(textNode);
+      
+      // Вставляем после текущего элемента
+      const insertAfter = currentNode === noteContent ? noteContent.firstChild : currentNode;
+      if (insertAfter && insertAfter.nextSibling) {
+        noteContent.insertBefore(newElement, insertAfter.nextSibling);
+      } else {
+        noteContent.appendChild(newElement);
+      }
+      
+      // Устанавливаем курсор в конец маркера
+      const newRange = document.createRange();
+      newRange.setStart(textNode, markerText.length);
+      newRange.setEnd(textNode, markerText.length);
+      newRange.collapse(false);
+      selection.removeAllRanges();
+      selection.addRange(newRange);
+      
+      // Вставляем пробел через execCommand, чтобы он был частью редактируемого контента
+      document.execCommand('insertText', false, ' ');
+      
+      noteContent.focus();
+      
+      // ВАЖНО: обновляем индексы напоминаний после создания нового div
+      // Если создали div для первой строки (currentNode был noteContent),
+      // нужно обновить индексы напоминаний
+      const note = notes.find(n => n.id === selectedNoteId);
+      // Сохраняем ссылку на currentNode ДО изменений для использования в requestAnimationFrame
+      const wasCurrentNodeNoteContent = currentNode === noteContent;
+      
+      if (note && note.reminders && note.reminders.length > 0) {
+        // Если мы создали div для первой строки, обновляем напоминания на строке 0
+        // Используем requestAnimationFrame, чтобы дать DOM время обновиться
+        requestAnimationFrame(() => {
+          const html = noteContent.innerHTML;
+          const newLines = getHTMLContentAsLines(html);
+          
+          // Если создали div для первой строки (был currentNode === noteContent)
+          if (wasCurrentNodeNoteContent && currentLineIndexBefore === 0 && newLines.length > 0) {
+            note.reminders.forEach(reminder => {
+              // Если напоминание было на строке 0 до создания div
+              if (reminder.lineIndex === 0) {
+                const newLineText = getTextFromHTML(newLines[0]).trim();
+                const reminderText = (reminder.text || '').trim();
+                
+                // Проверяем совпадение текста (более строгое сравнение)
+                if (newLineText && reminderText) {
+                  const checkLength = Math.min(15, Math.min(newLineText.length, reminderText.length));
+                  const newLineStart = newLineText.substring(0, checkLength);
+                  const reminderStart = reminderText.substring(0, checkLength);
+                  
+                  // Если тексты совпадают или похожи (хотя бы первые 15 символов), оставляем на строке 0
+                  if (newLineText === reminderText || 
+                      newLineStart === reminderStart ||
+                      newLineText.includes(reminderStart) ||
+                      reminderText.includes(newLineStart)) {
+                    reminder.lineIndex = 0;
+                    reminder.text = newLineText; // Обновляем текст
+                  }
+                }
+              }
+            });
+            
+            // Сохраняем обновленные индексы
+            debouncedSave();
+            window.electronAPI.scheduleReminder(selectedNoteId, note.reminders);
+          }
+        });
+      }
+      
+      noteContent.dispatchEvent(new Event('input'));
+    } else {
+      // Обычный Enter (не список) - также может изменить структуру DOM
+      // Если currentNode === noteContent, браузер создаст новый div, и нужно обновить индексы
+      const note = notes.find(n => n.id === selectedNoteId);
+      const wasCurrentNodeNoteContentForNormalEnter = currentNode === noteContent;
+      
+      if (note && note.reminders && wasCurrentNodeNoteContentForNormalEnter) {
+        // Браузер создаст новый div для первой строки
+        // Напоминания на строке 0 должны остаться на строке 0 (которая станет div)
+        // Используем requestAnimationFrame для обновления после создания div
+        requestAnimationFrame(() => {
+          if (note && note.reminders) {
+            const html = noteContent.innerHTML;
+            const newLines = getHTMLContentAsLines(html);
+            
+            note.reminders.forEach(reminder => {
+              if (reminder.lineIndex === 0 && currentLineIndexBefore === 0 && newLines.length > 0) {
+                const newLineText = getTextFromHTML(newLines[0]).trim();
+                const reminderText = (reminder.text || '').trim();
+                
+                // Проверяем совпадение текста
+                if (newLineText && reminderText) {
+                  const checkLength = Math.min(15, Math.min(newLineText.length, reminderText.length));
+                  if (checkLength > 0) {
+                    const newLineStart = newLineText.substring(0, checkLength);
+                    const reminderStart = reminderText.substring(0, checkLength);
+                    
+                    if (newLineText === reminderText || 
+                        newLineStart === reminderStart ||
+                        newLineText.includes(reminderStart) ||
+                        reminderText.includes(newLineStart)) {
+                      reminder.lineIndex = 0;
+                      reminder.text = newLineText;
+                    }
+                  }
+                }
+              }
+            });
+            debouncedSave();
+            window.electronAPI.scheduleReminder(selectedNoteId, note.reminders);
+            updateReminderIndicators();
+          }
+        });
+      }
+    }
   }
 });
 
 function moveLineUp() {
   if (!selectedNoteId) return;
   
-  const textarea = noteContent;
-  const start = textarea.selectionStart;
-  const end = textarea.selectionEnd;
-  const value = textarea.value;
+  const selection = window.getSelection();
+  if (selection.rangeCount === 0) return;
   
-  const lineStart = value.lastIndexOf('\n', start - 1) + 1;
-  if (lineStart === 0) return; // Первая строка
+  const range = selection.getRangeAt(0);
+  const container = range.commonAncestorContainer;
   
-  // Определяем индексы строк
-  const currentLineIndex = value.substring(0, lineStart).split('\n').length - 1;
+  // Получаем текущую строку (div элемент)
+  let currentNode = container.nodeType === Node.TEXT_NODE ? container.parentElement : container;
+  while (currentNode && currentNode !== noteContent && !currentNode.tagName.match(/^(P|DIV|LI)$/i)) {
+    currentNode = currentNode.parentElement;
+  }
+  
+  if (!currentNode || currentNode === noteContent) return;
+  
+  // Ищем предыдущий div элемент
+  const prevNode = currentNode.previousSibling;
+  if (!prevNode || !prevNode.tagName.match(/^(P|DIV|LI)$/i)) return; // Нет предыдущей строки
+  
+  // Сохраняем позицию курсора в текущей строке
+  const cursorOffset = range.startOffset;
+  const cursorContainer = range.startContainer;
+  
+  // Получаем индексы строк для обновления напоминаний
+  const currentLineIndex = getLineIndexFromCursor(noteContent);
   const prevLineIndex = currentLineIndex - 1;
   
-  const prevLineStart = value.lastIndexOf('\n', lineStart - 2) + 1;
-  const currentLine = value.substring(lineStart, value.indexOf('\n', start) === -1 ? value.length : value.indexOf('\n', start));
-  const prevLine = value.substring(prevLineStart, lineStart - 1);
+  // Перемещаем элементы местами
+  noteContent.insertBefore(currentNode, prevNode);
   
-  const newValue = value.substring(0, prevLineStart) + currentLine + '\n' + prevLine + value.substring(value.indexOf('\n', start) === -1 ? value.length : value.indexOf('\n', start));
-  textarea.value = newValue;
-  const newPos = prevLineStart + currentLine.length;
-  textarea.setSelectionRange(newPos, newPos);
+  // Восстанавливаем позицию курсора в перемещенной строке
+  requestAnimationFrame(() => {
+    // Находим текстовый узел в перемещенной строке
+    let targetNode = currentNode;
+    if (cursorContainer.nodeType === Node.TEXT_NODE) {
+      // Ищем соответствующий текстовый узел в перемещенной строке
+      const walker = document.createTreeWalker(
+        currentNode,
+        NodeFilter.SHOW_TEXT,
+        null
+      );
+      let textNode = walker.nextNode();
+      let offset = 0;
+      while (textNode) {
+        if (offset + textNode.textContent.length >= cursorOffset) {
+          const newRange = document.createRange();
+          newRange.setStart(textNode, Math.min(cursorOffset - offset, textNode.textContent.length));
+          newRange.collapse(true);
+          selection.removeAllRanges();
+          selection.addRange(newRange);
+          return;
+        }
+        offset += textNode.textContent.length;
+        textNode = walker.nextNode();
+      }
+    }
+    // Fallback: устанавливаем курсор в начало перемещенной строки
+    const newRange = document.createRange();
+    if (currentNode.firstChild && currentNode.firstChild.nodeType === Node.TEXT_NODE) {
+      newRange.setStart(currentNode.firstChild, Math.min(cursorOffset, currentNode.firstChild.textContent.length));
+    } else {
+      newRange.setStart(currentNode, 0);
+    }
+    newRange.collapse(true);
+    selection.removeAllRanges();
+    selection.addRange(newRange);
+  });
   
   // Обновляем индексы напоминаний
   const note = notes.find(n => n.id === selectedNoteId);
   if (note && note.reminders) {
     note.reminders.forEach(reminder => {
       if (reminder.lineIndex === currentLineIndex) {
-        // Текущая строка переместилась вверх
         reminder.lineIndex = prevLineIndex;
       } else if (reminder.lineIndex === prevLineIndex) {
-        // Предыдущая строка переместилась вниз
         reminder.lineIndex = currentLineIndex;
       }
     });
     
     note.updatedAt = new Date().toISOString();
-    note.content = newValue;
+    note.content = noteContent.innerHTML;
     
     // Обновляем напоминания в main процессе
     window.electronAPI.scheduleReminder(selectedNoteId, note.reminders);
     debouncedSave();
+  } else {
+    // Сохраняем даже без напоминаний
+    const note = notes.find(n => n.id === selectedNoteId);
+    if (note) {
+      note.updatedAt = new Date().toISOString();
+      note.content = noteContent.innerHTML;
+      debouncedSave();
+    }
   }
   
   noteContent.dispatchEvent(new Event('input'));
@@ -959,47 +1835,101 @@ function moveLineUp() {
 function moveLineDown() {
   if (!selectedNoteId) return;
   
-  const textarea = noteContent;
-  const start = textarea.selectionStart;
-  const end = textarea.selectionEnd;
-  const value = textarea.value;
+  const selection = window.getSelection();
+  if (selection.rangeCount === 0) return;
   
-  const lineStart = value.lastIndexOf('\n', start - 1) + 1;
-  const nextLineStart = value.indexOf('\n', start);
-  if (nextLineStart === -1) return; // Последняя строка
+  const range = selection.getRangeAt(0);
+  const container = range.commonAncestorContainer;
   
-  // Определяем индексы строк
-  const currentLineIndex = value.substring(0, lineStart).split('\n').length - 1;
+  // Получаем текущую строку (div элемент)
+  let currentNode = container.nodeType === Node.TEXT_NODE ? container.parentElement : container;
+  while (currentNode && currentNode !== noteContent && !currentNode.tagName.match(/^(P|DIV|LI)$/i)) {
+    currentNode = currentNode.parentElement;
+  }
+  
+  if (!currentNode || currentNode === noteContent) return;
+  
+  // Ищем следующий div элемент
+  const nextNode = currentNode.nextSibling;
+  if (!nextNode || !nextNode.tagName.match(/^(P|DIV|LI)$/i)) return; // Нет следующей строки
+  
+  // Сохраняем позицию курсора в текущей строке
+  const cursorOffset = range.startOffset;
+  const cursorContainer = range.startContainer;
+  
+  // Получаем индексы строк для обновления напоминаний
+  const currentLineIndex = getLineIndexFromCursor(noteContent);
   const nextLineIndex = currentLineIndex + 1;
   
-  const nextNextLineStart = value.indexOf('\n', nextLineStart + 1);
-  const currentLine = value.substring(lineStart, nextLineStart);
-  const nextLine = value.substring(nextLineStart + 1, nextNextLineStart === -1 ? value.length : nextNextLineStart);
+  // Перемещаем элементы местами: вставляем текущий элемент после следующего
+  if (nextNode.nextSibling) {
+    noteContent.insertBefore(currentNode, nextNode.nextSibling);
+  } else {
+    noteContent.appendChild(currentNode);
+  }
   
-  const newValue = value.substring(0, lineStart) + nextLine + '\n' + currentLine + value.substring(nextNextLineStart === -1 ? value.length : nextNextLineStart);
-  textarea.value = newValue;
-  const newPos = lineStart + nextLine.length + 1;
-  textarea.setSelectionRange(newPos, newPos);
+  // Восстанавливаем позицию курсора в перемещенной строке
+  requestAnimationFrame(() => {
+    // Находим текстовый узел в перемещенной строке
+    if (cursorContainer.nodeType === Node.TEXT_NODE) {
+      // Ищем соответствующий текстовый узел в перемещенной строке
+      const walker = document.createTreeWalker(
+        currentNode,
+        NodeFilter.SHOW_TEXT,
+        null
+      );
+      let textNode = walker.nextNode();
+      let offset = 0;
+      while (textNode) {
+        if (offset + textNode.textContent.length >= cursorOffset) {
+          const newRange = document.createRange();
+          newRange.setStart(textNode, Math.min(cursorOffset - offset, textNode.textContent.length));
+          newRange.collapse(true);
+          selection.removeAllRanges();
+          selection.addRange(newRange);
+          return;
+        }
+        offset += textNode.textContent.length;
+        textNode = walker.nextNode();
+      }
+    }
+    // Fallback: устанавливаем курсор в начало перемещенной строки
+    const newRange = document.createRange();
+    if (currentNode.firstChild && currentNode.firstChild.nodeType === Node.TEXT_NODE) {
+      newRange.setStart(currentNode.firstChild, Math.min(cursorOffset, currentNode.firstChild.textContent.length));
+    } else {
+      newRange.setStart(currentNode, 0);
+    }
+    newRange.collapse(true);
+    selection.removeAllRanges();
+    selection.addRange(newRange);
+  });
   
   // Обновляем индексы напоминаний
   const note = notes.find(n => n.id === selectedNoteId);
   if (note && note.reminders) {
     note.reminders.forEach(reminder => {
       if (reminder.lineIndex === currentLineIndex) {
-        // Текущая строка переместилась вниз
         reminder.lineIndex = nextLineIndex;
       } else if (reminder.lineIndex === nextLineIndex) {
-        // Следующая строка переместилась вверх
         reminder.lineIndex = currentLineIndex;
       }
     });
     
     note.updatedAt = new Date().toISOString();
-    note.content = newValue;
+    note.content = noteContent.innerHTML;
     
     // Обновляем напоминания в main процессе
     window.electronAPI.scheduleReminder(selectedNoteId, note.reminders);
     debouncedSave();
+  } else {
+    // Сохраняем даже без напоминаний
+    const note = notes.find(n => n.id === selectedNoteId);
+    if (note) {
+      note.updatedAt = new Date().toISOString();
+      note.content = noteContent.innerHTML;
+      debouncedSave();
+    }
   }
   
   noteContent.dispatchEvent(new Event('input'));
@@ -1269,14 +2199,93 @@ window.electronAPI.onNoteUpdated((noteId, updatedNote) => {
   }
 });
 
+// Обработка полной перезагрузки заметок (при изменении файла извне)
+window.electronAPI.onNotesReloaded(async (data) => {
+  // Сохраняем текущую выбранную заметку
+  const previousSelectedId = selectedNoteId;
+  
+  // Обновляем список заметок
+  notes = data.notes || [];
+  
+  // Инициализируем напоминания для всех заметок
+  notes.forEach(note => {
+    if (!note.reminders) {
+      note.reminders = [];
+    }
+    // Планируем напоминания для этой заметки
+    if (note.reminders.length > 0) {
+      window.electronAPI.scheduleReminder(note.id, note.reminders);
+    }
+  });
+  
+  // Обновляем отображение
+  renderNotes();
+  
+  // Восстанавливаем выбор заметки, если она еще существует
+  if (previousSelectedId) {
+    const noteExists = notes.some(n => n.id === previousSelectedId);
+    if (noteExists) {
+      selectNote(previousSelectedId);
+    } else {
+      // Заметка была удалена, показываем пустое состояние
+      selectedNoteId = null;
+      renderNoteContent();
+    }
+  } else {
+    renderNoteContent();
+  }
+});
+
 // ==================== ФУНКЦИИ ДЛЯ РАБОТЫ С НАПОМИНАНИЯМИ ====================
 
 // Получить номер строки из позиции курсора
-function getLineIndexFromCursor(textarea) {
-  const text = textarea.value;
-  const cursorPos = textarea.selectionStart;
-  const textBeforeCursor = text.substring(0, cursorPos);
-  return textBeforeCursor.split('\n').length - 1;
+function getLineIndexFromCursor(editor) {
+  // Для contentEditable используем Selection API
+  const selection = window.getSelection();
+  if (!selection.rangeCount) return 0;
+  
+  const range = selection.getRangeAt(0);
+  const container = range.commonAncestorContainer;
+  
+  // Находим родительский элемент-строку (div или p)
+  let lineElement = container.nodeType === Node.TEXT_NODE ? container.parentElement : container;
+  
+  // Ищем ближайший div или p
+  while (lineElement && lineElement !== editor) {
+    const tagName = lineElement.tagName.toLowerCase();
+    if (tagName === 'div' || tagName === 'p') {
+      // Подсчитываем количество предыдущих div/p элементов
+      let lineIndex = 0;
+      let sibling = lineElement.previousSibling;
+      while (sibling) {
+        if (sibling.nodeType === Node.ELEMENT_NODE) {
+          const sTag = sibling.tagName.toLowerCase();
+          if (sTag === 'div' || sTag === 'p') {
+            lineIndex++;
+          }
+        }
+        sibling = sibling.previousSibling;
+      }
+      return lineIndex;
+    }
+    lineElement = lineElement.parentElement;
+  }
+  
+  // Fallback: если не нашли div/p, это означает, что курсор в тексте напрямую в editor
+  // В этом случае проверяем, есть ли уже div элементы
+  const hasDivs = Array.from(editor.childNodes).some(child => 
+    child.nodeType === Node.ELEMENT_NODE && 
+    (child.tagName.toLowerCase() === 'div' || child.tagName.toLowerCase() === 'p')
+  );
+  
+  if (!hasDivs) {
+    // Если нет div элементов, значит весь текст в одной строке (индекс 0)
+    return 0;
+  }
+  
+  // Если есть div элементы, но курсор не в них, считаем по тексту
+  const textContent = editor.textContent || editor.innerText || '';
+  return Math.max(0, textContent.substring(0, range.startOffset).split('\n').length - 1);
 }
 
 // Получить позицию начала строки
@@ -1302,43 +2311,88 @@ function getLineLength(textarea, lineIndex) {
 
 // Создать или обновить напоминание
 function createOrUpdateReminder(lineIndex, datetime, reminderId = null) {
-  if (!selectedNoteId) return;
+  console.log(`createOrUpdateReminder CALLED: lineIndex=${lineIndex}, datetime=${datetime}, reminderId=${reminderId}`);
+  
+  if (!selectedNoteId) {
+    console.error('createOrUpdateReminder: selectedNoteId is null');
+    return;
+  }
+  
+  // ВАЖНО: проверяем, что lineIndex валидный
+  if (lineIndex === null || lineIndex === undefined || isNaN(lineIndex)) {
+    console.error(`createOrUpdateReminder: invalid lineIndex=${lineIndex}`);
+    return;
+  }
   
   const note = notes.find(n => n.id === selectedNoteId);
-  if (!note) return;
+  if (!note) {
+    console.error(`createOrUpdateReminder: note not found for selectedNoteId=${selectedNoteId}`);
+    return;
+  }
   
   if (!note.reminders) {
     note.reminders = [];
   }
   
-  const text = noteContent.value;
-  const lines = text.split('\n');
-  const lineText = lines[lineIndex] || '';
+  console.log(`createOrUpdateReminder: note.reminders.length BEFORE=${note.reminders.length}, reminderIds=${note.reminders.map(r => r.id).join(', ')}`);
+  
+  const html = noteContent.innerHTML;
+  const lines = getHTMLContentAsLines(html);
+  const lineText = getTextFromHTML(lines[lineIndex] || '');
   
   if (reminderId) {
     // Обновляем существующее напоминание
+    console.log(`createOrUpdateReminder: Looking for reminder with id=${reminderId}`);
     const reminder = note.reminders.find(r => r.id === reminderId);
     if (reminder) {
+      // Обновляем существующее напоминание, а не создаем новое
+      console.log(`createOrUpdateReminder: FOUND reminder ${reminderId}, UPDATING it`);
+      const oldDatetime = reminder.datetime;
       reminder.datetime = datetime;
       reminder.text = lineText;
+      reminder.lineIndex = lineIndex; // ВАЖНО: сохраняем lineIndex при обновлении
+      console.log(`Updated reminder ${reminderId}: lineIndex=${lineIndex}, oldDatetime=${oldDatetime}, newDatetime=${datetime}, text="${lineText.substring(0, 20)}"`);
+    } else {
+      // Если не нашли по ID, возможно было удалено - создаем новое
+      console.warn(`createOrUpdateReminder: Reminder ${reminderId} not found in note.reminders, creating new one`);
+      const reminder = {
+        id: generateId(),
+        lineIndex: lineIndex,
+        datetime: datetime,
+        text: lineText
+      };
+      note.reminders.push(reminder);
+      console.log(`Created reminder ${reminder.id}: lineIndex=${lineIndex}, text="${lineText.substring(0, 20)}"`);
     }
   } else {
     // Создаем новое напоминание
+    console.log(`createOrUpdateReminder: reminderId is null, CREATING new reminder`);
     const reminder = {
       id: generateId(),
-      lineIndex: lineIndex,
+      lineIndex: lineIndex, // ВАЖНО: сохраняем lineIndex
       datetime: datetime,
       text: lineText
     };
     note.reminders.push(reminder);
+    console.log(`Created reminder ${reminder.id}: lineIndex=${lineIndex}, text="${lineText.substring(0, 20)}"`);
   }
+  
+  console.log(`createOrUpdateReminder: note.reminders.length AFTER=${note.reminders.length}, reminderIds=${note.reminders.map(r => r.id).join(', ')}`);
   
   note.updatedAt = new Date().toISOString();
   debouncedSave();
-  renderNoteContent();
+  
+  // Обновляем индикаторы без полной перерисовки контента
+  updateReminderIndicators();
   
   // Отправляем напоминание в main процесс для планирования
   window.electronAPI.scheduleReminder(selectedNoteId, note.reminders);
+  
+  // Восстанавливаем позицию курсора после обновления
+  requestAnimationFrame(() => {
+    restoreSelection();
+    noteContent.focus();
+  });
 }
 
 // Удалить напоминание
@@ -1364,7 +2418,7 @@ function getNextMonday() {
   const daysUntilMonday = dayOfWeek === 0 ? 1 : (8 - dayOfWeek);
   const nextMonday = new Date(today);
   nextMonday.setDate(today.getDate() + daysUntilMonday);
-  nextMonday.setHours(9, 0, 0, 0);
+  nextMonday.setHours(11, 30, 0, 0);
   return nextMonday;
 }
 
@@ -1388,38 +2442,74 @@ function updateReminderFields() {
 
 // Открыть модальное окно для создания/редактирования напоминания
 function openReminderModal(lineIndex, reminderId = null) {
+  console.log(`openReminderModal: lineIndex=${lineIndex}, reminderId=${reminderId}`);
+  
+  // Сохраняем позицию курсора перед открытием модального окна
+  saveSelection();
+  
   currentReminderLineIndex = lineIndex;
   currentReminderId = reminderId;
   
-  // Сбрасываем форму
-  reminderPreset.value = 'tomorrow';
-  updateReminderFields();
+  console.log(`openReminderModal: Set currentReminderLineIndex=${currentReminderLineIndex}, currentReminderId=${currentReminderId}`);
   
   if (reminderId && selectedNoteId) {
     const note = notes.find(n => n.id === selectedNoteId);
     if (note && note.reminders) {
       const reminder = note.reminders.find(r => r.id === reminderId);
       if (reminder) {
+        console.log(`openReminderModal: Editing reminder ${reminderId}, datetime=${reminder.datetime}`);
         // При редактировании используем кастомную дату/время
         const datetime = new Date(reminder.datetime);
+        console.log(`openReminderModal: Parsed datetime=${datetime.toISOString()}`);
+        
+        // ВАЖНО: сначала устанавливаем preset, затем значения, затем вызываем updateReminderFields
         reminderPreset.value = 'custom';
         reminderDateInput.value = datetime.toISOString().split('T')[0];
         reminderTimeInput.value = datetime.toTimeString().slice(0, 5);
+        console.log(`openReminderModal: Set date=${reminderDateInput.value}, time=${reminderTimeInput.value}`);
+        
         reminderDeleteBtn.style.display = 'block';
         reminderModal.querySelector('h3').textContent = 'Редактировать напоминание';
+        updateReminderFields(); // Показываем поля даты/времени
+      } else {
+        console.warn(`openReminderModal: Reminder ${reminderId} not found in note.reminders`);
+        // Если не найдено, используем значения по умолчанию
+        reminderPreset.value = 'tomorrow';
+        const tomorrow = new Date();
+        tomorrow.setDate(tomorrow.getDate() + 1);
+        tomorrow.setHours(11, 30, 0, 0);
+        reminderDateInput.value = tomorrow.toISOString().split('T')[0];
+        reminderTimeInput.value = '11:30';
+        reminderDaysInput.value = '1';
+        reminderDeleteBtn.style.display = 'none';
+        reminderModal.querySelector('h3').textContent = 'Создать напоминание';
         updateReminderFields();
       }
+    } else {
+      // Если заметка не найдена, используем значения по умолчанию
+      reminderPreset.value = 'tomorrow';
+      const tomorrow = new Date();
+      tomorrow.setDate(tomorrow.getDate() + 1);
+      tomorrow.setHours(11, 30, 0, 0);
+      reminderDateInput.value = tomorrow.toISOString().split('T')[0];
+      reminderTimeInput.value = '09:00';
+      reminderDaysInput.value = '1';
+      reminderDeleteBtn.style.display = 'none';
+      reminderModal.querySelector('h3').textContent = 'Создать напоминание';
+      updateReminderFields();
     }
   } else {
     // Устанавливаем значения по умолчанию (завтра в 9:00)
+    reminderPreset.value = 'tomorrow';
     const tomorrow = new Date();
     tomorrow.setDate(tomorrow.getDate() + 1);
-    tomorrow.setHours(9, 0, 0, 0);
+    tomorrow.setHours(11, 30, 0, 0);
     reminderDateInput.value = tomorrow.toISOString().split('T')[0];
     reminderTimeInput.value = '09:00';
     reminderDaysInput.value = '1';
     reminderDeleteBtn.style.display = 'none';
     reminderModal.querySelector('h3').textContent = 'Создать напоминание';
+    updateReminderFields();
   }
   
   reminderModal.style.display = 'flex';
@@ -1435,25 +2525,35 @@ function closeReminderModal() {
 
 // Сохранить напоминание из модального окна
 function saveReminderFromModal() {
-  if (currentReminderLineIndex === null) return;
+  // ВАЖНО: проверяем, что lineIndex установлен
+  if (currentReminderLineIndex === null || currentReminderLineIndex === undefined) {
+    console.error('Cannot save reminder: currentReminderLineIndex is null/undefined');
+    alert('Ошибка: не удалось определить строку для напоминания');
+    return;
+  }
+  
+  const lineIndex = currentReminderLineIndex;
+  const reminderId = currentReminderId; // ВАЖНО: сохраняем reminderId перед закрытием модального окна
+  
+  console.log(`saveReminderFromModal: lineIndex=${lineIndex}, reminderId=${reminderId}, currentReminderId=${currentReminderId}`);
   
   const preset = reminderPreset.value;
   let datetime;
   
   const now = new Date();
-  const defaultTime = '09:00';
+  const defaultTime = '11:30';
   
   switch (preset) {
     case 'tomorrow':
       datetime = new Date(now);
       datetime.setDate(now.getDate() + 1);
-      datetime.setHours(9, 0, 0, 0);
+      datetime.setHours(11, 30, 0, 0);
       break;
       
     case 'day-after-tomorrow':
       datetime = new Date(now);
       datetime.setDate(now.getDate() + 2);
-      datetime.setHours(9, 0, 0, 0);
+      datetime.setHours(11, 30, 0, 0);
       break;
       
     case 'next-monday':
@@ -1463,7 +2563,7 @@ function saveReminderFromModal() {
     case 'next-week':
       datetime = new Date(now);
       datetime.setDate(now.getDate() + 7);
-      datetime.setHours(9, 0, 0, 0);
+      datetime.setHours(11, 30, 0, 0);
       break;
       
     case 'custom-days':
@@ -1474,7 +2574,7 @@ function saveReminderFromModal() {
       }
       datetime = new Date(now);
       datetime.setDate(now.getDate() + days);
-      datetime.setHours(9, 0, 0, 0);
+      datetime.setHours(11, 30, 0, 0);
       break;
       
     case 'custom':
@@ -1498,7 +2598,12 @@ function saveReminderFromModal() {
       return;
   }
   
-  createOrUpdateReminder(currentReminderLineIndex, datetime.toISOString(), currentReminderId);
+  // ВАЖНО: НЕ закрываем модальное окно до вызова createOrUpdateReminder,
+  // чтобы currentReminderId был доступен. Закрываем после.
+  console.log(`Saving reminder: lineIndex=${lineIndex}, datetime=${datetime.toISOString()}, reminderId=${reminderId}`);
+  createOrUpdateReminder(lineIndex, datetime.toISOString(), reminderId);
+  
+  // Закрываем модальное окно после создания/обновления
   closeReminderModal();
 }
 
@@ -1512,12 +2617,12 @@ function updateReminderIndicators() {
   if (!note || !note.reminders || note.reminders.length === 0) return;
   
   const container = document.querySelector('.note-editor-container');
-  const textarea = noteContent;
-  const text = textarea.value;
-  const lines = text.split('\n');
+  const editor = noteContent;
+  const html = editor.innerHTML;
+  const lines = getHTMLContentAsLines(html);
   
-  // Получаем стили textarea
-  const style = getComputedStyle(textarea);
+  // Получаем стили editor
+  const style = getComputedStyle(editor);
   const lineHeight = parseFloat(style.lineHeight) || 24;
   const paddingTop = parseFloat(style.paddingTop) || 24;
   const paddingLeft = parseFloat(style.paddingLeft) || 24;
@@ -1537,11 +2642,41 @@ function updateReminderIndicators() {
   `;
   document.body.appendChild(measureDiv);
   
+  // Получаем все прямые дочерние элементы редактора
+  const allChildren = Array.from(editor.childNodes);
+  const containerRect = container.getBoundingClientRect();
+  const editorRect = editor.getBoundingClientRect();
+  
+  // Создаем карту индекс -> элемент строки
+  // ВАЖНО: используем тот же алгоритм подсчета, что и в getLineIndexFromCursor
+  const lineElementMap = new Map();
+  let divIndex = 0;
+  
+  for (const child of allChildren) {
+    if (child.nodeType === Node.ELEMENT_NODE) {
+      const tagName = child.tagName.toLowerCase();
+      if (tagName === 'div' || tagName === 'p') {
+        lineElementMap.set(divIndex, child);
+        divIndex++;
+      }
+    }
+  }
+  
   // Добавляем интерактивные элементы для клика
   note.reminders.forEach(reminder => {
     const lineIndex = reminder.lineIndex;
+    
+    // Проверяем, что lineIndex существует и является валидным числом
+    if (lineIndex === null || lineIndex === undefined || isNaN(lineIndex)) {
+      console.warn(`Reminder ${reminder.id} has invalid lineIndex: ${lineIndex}, skipping indicator`);
+      return;
+    }
+    
     if (lineIndex >= 0 && lineIndex < lines.length) {
-      const line = lines[lineIndex];
+      const line = getTextFromHTML(lines[lineIndex]);
+      
+      // Находим реальный DOM элемент строки по индексу
+      const lineElement = lineElementMap.get(lineIndex);
       
       // Измеряем ширину строки
       measureDiv.textContent = line;
@@ -1570,15 +2705,57 @@ function updateReminderIndicators() {
         z-index: 10;
       `;
       
-      // Вычисляем позицию
-      const textareaRect = textarea.getBoundingClientRect();
-      const containerRect = container.getBoundingClientRect();
+      // Вычисляем позицию относительно контейнера
+      let x, y;
       
-      const x = paddingLeft + lineWidth + 4;
-      const y = paddingTop + (lineIndex * lineHeight) + (lineHeight - fontSize) / 2 - 2;
+      if (lineElement) {
+        // Используем реальные размеры элемента строки
+        const lineRect = lineElement.getBoundingClientRect();
+        
+        // Находим последний непустой текстовый узел в строке для точного измерения
+        let lastTextNode = null;
+        const walker = document.createTreeWalker(
+          lineElement,
+          NodeFilter.SHOW_TEXT,
+          null,
+          false
+        );
+        
+        let node;
+        while (node = walker.nextNode()) {
+          if (node.textContent.trim()) {
+            lastTextNode = node;
+          }
+        }
+        
+        // Если нашли текстовый узел, используем его для измерения
+        if (lastTextNode && lastTextNode.parentElement) {
+          const range = document.createRange();
+          range.selectNodeContents(lastTextNode);
+          const rangeRect = range.getBoundingClientRect();
+          
+          // Позиция X = конец текста в строке + отступ
+          x = rangeRect.right - containerRect.left + 4;
+          // Позиция Y = верхняя граница строки относительно контейнера
+          y = lineRect.top - containerRect.top;
+        } else {
+          // Fallback: используем измеренную ширину текста
+          x = lineRect.left - containerRect.left + lineWidth + 4;
+          y = lineRect.top - containerRect.top;
+        }
+      } else {
+        // Fallback: используем расчет по индексу только если элемент не найден
+        // Это может произойти, если строка еще не создана как div элемент
+        // X позиция
+        x = editorRect.left - containerRect.left + paddingLeft + lineWidth + 4;
+        // Y позиция - рассчитываем от начала редактора
+        // НЕ используем editorRect.top, так как контейнер уже имеет правильную позицию
+        y = paddingTop + (lineIndex * lineHeight) + (lineHeight - fontSize) / 2 - 2;
+      }
       
-      indicator.style.left = `${x}px`;
-      indicator.style.top = `${y}px`;
+      // Устанавливаем позицию с минимальными значениями для безопасности
+      indicator.style.left = `${Math.max(0, x)}px`;
+      indicator.style.top = `${Math.max(0, y)}px`;
       
       indicator.addEventListener('click', (e) => {
         e.stopPropagation();
@@ -1668,14 +2845,7 @@ window.electronAPI.onWindowResized(() => {
   setTimeout(() => updateReminderIndicators(), 100);
 });
 
-// Горячая клавиша для создания напоминания (Cmd+R)
-noteContent.addEventListener('keydown', (e) => {
-  if ((e.metaKey || e.ctrlKey) && e.key === 'r') {
-    e.preventDefault();
-    const lineIndex = getLineIndexFromCursor(noteContent);
-    openReminderModal(lineIndex);
-  }
-});
+// Cmd+R уже обрабатывается в основном обработчике keydown выше
 
 window.electronAPI.onNoteWindowClosed((noteId) => {
   openNoteWindows.delete(noteId);
@@ -1686,6 +2856,11 @@ window.electronAPI.onNoteWindowClosed((noteId) => {
 window.electronAPI.onFocusNote((noteId) => {
   selectNote(noteId);
   noteContent.focus();
+});
+
+// Обработка команды из меню
+window.electronAPI.onMenuNewNote(() => {
+  createNote();
 });
 
 // Инициализация
